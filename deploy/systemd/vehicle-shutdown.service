@@ -1,0 +1,49 @@
+# Key-off clean shutdown listener (D-138 option B). DISABLED BY DEFAULT: install.sh only copies the
+# unit. Enable it once rt-core sends ShutdownRequest (0x121): sudo systemctl enable --now vehicle-shutdown
+# On SIGTERM during a requested shutdown it runs `sync` and sends READY_TO_CUT (0x122) as its last frame.
+[Unit]
+Description=vehicle-platform key-off shutdown listener
+After=vehicle-can-platform@can0.service vehicle-kuksa.service vehicle-blackbox.service vehicle-live.service vehicle-server.service
+Wants=vehicle-can-platform@can0.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/vehicle-linux-node
+Environment=VEHICLE_CAN_PLATFORM_IF=can0
+ExecStart=%h/vehicle-linux-node/.venv/bin/vehicle-linux-node-shutdown --interface ${VEHICLE_CAN_PLATFORM_IF}
+Restart=on-failure
+RestartSec=2
+# Stop last: systemd stops units in reverse start order, so the data writers above are gone first.
+TimeoutStopSec=15
+KillMode=process
+
+# Needs SocketCAN (AF_CAN, no capability) and the right to ask systemd for a power-off through
+# D-Bus (polkit rule for the service user if the default policy denies it); the vehicle bus is never opened.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+PrivateDevices=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_CAN AF_UNIX
+MemoryMax=128M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

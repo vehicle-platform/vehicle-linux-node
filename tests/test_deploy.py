@@ -88,7 +88,10 @@ def test_every_unit_is_sandboxed(name):
         assert svc["ProtectSystem"] == "strict"
         # vehicle-llama needs nothing from $HOME at all
         assert svc["ProtectHome"] == ("yes" if name == "vehicle-llama.service" else "read-only")
-        assert "AF_CAN" not in svc["RestrictAddressFamilies"]
+        if name == "vehicle-shutdown.service":  # the one app unit that sends on the platform bus
+            assert svc["RestrictAddressFamilies"] == "AF_CAN AF_UNIX"
+        else:
+            assert "AF_CAN" not in svc["RestrictAddressFamilies"]
 
 
 def test_every_unit_has_an_exposure_threshold_and_the_ratchet_targets_hold():

@@ -10,6 +10,7 @@ Plain systemd services, no Kanto (CLAUDE.md). Everything runs from a user checko
 | `vehicle-kuksa` | Kuksa Databroker + kuksa-can-provider | `docker compose`, `CAN_PORT=can0`, databroker on 127.0.0.1 only |
 | `vehicle-blackbox` | black-box recorder | `VEHICLE_BLACKBOX_DIR=$HOME/vehicle-data/blackbox`, `vehicle-linux-node-blackbox trigger <reason>` fires an event |
 | `vehicle-live` | live telemetry uplink Kuksa -> MQTT 5 (D-109, provisional) | installed, **disabled by default**; see below |
+| `vehicle-shutdown` | key-off clean shutdown listener on the platform bus (D-138, provisional): accepts rt-core `ShutdownRequest` (0x121), runs `systemctl poweroff`, answers `ShutdownAck` (0x122) and sends READY_TO_CUT after `sync` on stop | installed, **disabled by default**; enable with `sudo systemctl enable --now vehicle-shutdown` once rt-core sends the request |
 | `vehicle-server` | native edge vehicle-server (D-077 local instance, D-122), 0.0.0.0:8000 | installed, **not enabled by `install.sh`**; `deploy/pi/provision.sh` enables it; see "New Pi from scratch" |
 | `vehicle-llama` | rider-assistant LLM, llama.cpp `llama-server` on 127.0.0.1:8081 (D-121, provisional) | installed, **disabled by default**; see "Rider assistant LLM" |
 
