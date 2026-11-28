@@ -11,6 +11,7 @@ from vehicle_linux_node import defs
 from vehicle_linux_node.shutdown import cli
 from vehicle_linux_node.shutdown.canio import Codec
 from vehicle_linux_node.shutdown.core import (
+    CONFIRM_FRAMES,
     POWEROFF_COMMAND,
     SYNC_COMMAND,
     Ack,
@@ -35,11 +36,17 @@ def req(requested: bool = True, reason: str = "KEY_OFF", rid: int = 3, deadline:
     return Request(requested, reason, rid, deadline)
 
 
+def confirm(listener, request_):
+    """The frames rt-core sends while a sequence stands: enough to commit."""
+    for _ in range(CONFIRM_FRAMES):
+        listener.on_request(request_)
+
+
 def test_a_request_powers_off_once_and_acknowledges_halting():
     run = FakeRun()
     listener = ShutdownListener(run_command=run)
     assert listener.ack() is None
-    listener.on_request(req())
+    confirm(listener, req())
     listener.on_request(req())  # repeated frames of the same sequence
     assert run.calls == [POWEROFF_COMMAND]
     assert listener.ack() == Ack("HALTING", 3)
@@ -57,11 +64,34 @@ def test_no_request_or_no_reason_does_nothing(request_):
 def test_finalize_syncs_then_reports_ready_to_cut():
     run = FakeRun()
     listener = ShutdownListener(run_command=run)
-    listener.on_request(req(rid=9))
+    confirm(listener, req(rid=9))
     listener.finalize()
     listener.finalize()
     assert run.calls == [POWEROFF_COMMAND, SYNC_COMMAND]
     assert listener.ack() == Ack("READY_TO_CUT", 9)
+
+
+def test_a_one_pass_request_never_halts_the_pi():
+    """A cancelled sequence or a corrupted rt-core phase sends SHUTDOWN for one pass only."""
+    run = FakeRun()
+    listener = ShutdownListener(run_command=run)
+    for _ in range(CONFIRM_FRAMES - 1):
+        listener.on_request(req())
+    listener.on_request(req(requested=False))  # rt-core cancelled before HALTING
+    for _ in range(CONFIRM_FRAMES - 1):
+        listener.on_request(req())
+    assert run.calls == [] and listener.ack() is None and not listener.shutting_down
+
+
+def test_a_new_request_id_restarts_the_confirmation():
+    run = FakeRun()
+    listener = ShutdownListener(run_command=run)
+    for _ in range(CONFIRM_FRAMES - 1):
+        listener.on_request(req(rid=3))
+    listener.on_request(req(rid=4))
+    assert run.calls == []
+    confirm(listener, req(rid=4))
+    assert run.calls == [POWEROFF_COMMAND] and listener.ack() == Ack("HALTING", 4)
 
 
 def test_finalize_without_a_request_does_nothing():
@@ -73,7 +103,7 @@ def test_finalize_without_a_request_does_nothing():
 
 def test_a_failed_poweroff_is_visible_but_the_ack_still_goes_out():
     listener = ShutdownListener(run_command=FakeRun(rc=1))
-    listener.on_request(req())
+    confirm(listener, req())
     assert listener.poweroff_failed
     assert listener.ack() == Ack("HALTING", 3)
 
@@ -141,11 +171,12 @@ class FakeBus:
 
 def test_loop_acks_each_cycle_and_ends_with_ready(codec):
     data = request_bytes(codec, SHUTDOWN_REQUEST=1, SHUTDOWN_REASON=1, SHUTDOWN_REQUEST_ID=4)
-    bus = FakeBus([(codec.request_frame_id, data), (0x123, b"\0" * 8)])
+    frames = [(codec.request_frame_id, data)] * CONFIRM_FRAMES + [(0x123, b"\0" * 8)]
+    bus = FakeBus(frames)
     run = FakeRun()
     listener = ShutdownListener(run_command=run)
     ticks = iter(range(100))
-    stops = iter([False, False, False, True])
+    stops = iter([False] * (len(frames) + 1) + [True])
     cli.loop(bus, codec, listener, stop=lambda: next(stops), clock=lambda: float(next(ticks)))
     states = [codec._ack.decode(d, decode_choices=True)["SHUTDOWN_ACK_STATE"] for _, d in bus.sent]
     assert [str(s) for s in states][0] == "HALTING"
