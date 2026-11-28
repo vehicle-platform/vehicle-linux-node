@@ -70,10 +70,14 @@ class SocketCan:
         af_can = getattr(socket, "AF_CAN", None)
         if af_can is None:  # pragma: no cover - non-Linux host
             raise OSError("SocketCAN is not available on this platform")
-        self._sock = socket.socket(af_can, socket.SOCK_RAW, socket.CAN_RAW)  # type: ignore[attr-defined]
+        # The CAN constants exist only on Linux; read them by name so mypy passes on every host.
+        can_raw = getattr(socket, "CAN_RAW")  # noqa: B009
+        sol_can_raw = getattr(socket, "SOL_CAN_RAW")  # noqa: B009
+        can_raw_filter = getattr(socket, "CAN_RAW_FILTER")  # noqa: B009
+        self._sock = socket.socket(af_can, socket.SOCK_RAW, can_raw)
         self._sock.setsockopt(
-            socket.SOL_CAN_RAW,  # type: ignore[attr-defined]
-            socket.CAN_RAW_FILTER,  # type: ignore[attr-defined]
+            sol_can_raw,
+            can_raw_filter,
             struct.pack("=II", request_frame_id, 0x7FF),
         )
         self._sock.bind((ifname,))
