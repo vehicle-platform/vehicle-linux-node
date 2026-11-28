@@ -1,0 +1,96 @@
+"""Platform-bus frames of the handshake: DBC codec (defs) and a stdlib SocketCAN port.
+
+Only this module touches SocketCAN; it receives ``ShutdownRequest`` and sends ``ShutdownAck``
+on the platform bus (the OTA/UDS-style service exception of the repo rule; the vehicle bus is
+never used here, invariant 1). IDs, signal names and choice values come from ``platform.dbc``.
+"""
+
+from __future__ import annotations
+
+import socket
+import struct
+from typing import Any
+
+from vehicle_linux_node import defs
+from vehicle_linux_node.shutdown.core import Ack, Request
+
+CAN_FRAME = struct.Struct("=IB3x8s")
+REQUEST_MESSAGE = "ShutdownRequest"
+ACK_MESSAGE = "ShutdownAck"
+
+
+class Codec:
+    """Encode/decode the two messages from the pinned platform DBC."""
+
+    def __init__(self, db: Any | None = None) -> None:
+        self._db: Any = db if db is not None else defs.load_platform_dbc()
+        self._req: Any = self._db.get_message_by_name(REQUEST_MESSAGE)
+        self._ack: Any = self._db.get_message_by_name(ACK_MESSAGE)
+        choices: Any = self._ack.get_signal_by_name("SHUTDOWN_ACK_STATE").choices
+        self._state_value: dict[str, int] = {str(n): int(v) for v, n in choices.items()}
+
+    @property
+    def request_frame_id(self) -> int:
+        return int(self._req.frame_id)
+
+    @property
+    def ack_frame_id(self) -> int:
+        return int(self._ack.frame_id)
+
+    def decode_request(self, data: bytes) -> Request | None:
+        """A request, or ``None`` when the frame is malformed; reserved values read as NONE."""
+        if len(data) != self._req.length:
+            return None
+        values: Any = self._req.decode(data, decode_choices=True, scaling=True)
+        request = str(values["SHUTDOWN_REQUEST"])
+        reason = str(values["SHUTDOWN_REASON"])
+        known = {str(c) for c in self._req.get_signal_by_name("SHUTDOWN_REASON").choices.values()}
+        return Request(
+            requested=request == "SHUTDOWN",
+            reason=reason if reason in known else "NONE",
+            request_id=int(values["SHUTDOWN_REQUEST_ID"]),
+            deadline_s=int(values["SHUTDOWN_DEADLINE"]),
+        )
+
+    def encode_ack(self, ack: Ack) -> bytes:
+        data = self._ack.encode(
+            {
+                "SHUTDOWN_ACK_STATE": self._state_value[ack.state],
+                "SHUTDOWN_ACK_ID": ack.request_id,
+            },
+            scaling=True,
+        )
+        return bytes(data)
+
+
+class SocketCan:
+    """Raw SocketCAN socket on one platform-bus interface (Linux only)."""
+
+    def __init__(self, ifname: str, request_frame_id: int) -> None:
+        af_can = getattr(socket, "AF_CAN", None)
+        if af_can is None:  # pragma: no cover - non-Linux host
+            raise OSError("SocketCAN is not available on this platform")
+        self._sock = socket.socket(af_can, socket.SOCK_RAW, socket.CAN_RAW)  # type: ignore[attr-defined]
+        self._sock.setsockopt(
+            socket.SOL_CAN_RAW,  # type: ignore[attr-defined]
+            socket.CAN_RAW_FILTER,  # type: ignore[attr-defined]
+            struct.pack("=II", request_frame_id, 0x7FF),
+        )
+        self._sock.bind((ifname,))
+
+    def settimeout(self, seconds: float) -> None:
+        self._sock.settimeout(seconds)
+
+    def recv(self) -> tuple[int, bytes] | None:
+        try:
+            raw = self._sock.recv(CAN_FRAME.size)
+        except TimeoutError:
+            return None
+        can_id, dlc, data = CAN_FRAME.unpack(raw)
+        return can_id & 0x7FF, data[:dlc]
+
+    def send(self, frame_id: int, data: bytes) -> None:
+        self._sock.send(CAN_FRAME.pack(frame_id, len(data), data.ljust(8, b"\0")))
+
+    def close(self) -> None:
+        self._sock.close()
