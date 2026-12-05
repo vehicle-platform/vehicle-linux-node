@@ -2,11 +2,15 @@
 # loopback only. vehicle-server's /chat calls it at VEHICLE_LLM_URL (default http://127.0.0.1:8081/v1).
 # NOT enabled by install.sh: build llama.cpp, fetch a model and write /etc/vehicle/llama.env first
 # (see deploy/README.md). Lane keeping keeps its timing (invariant 4): the unit is capped to
-# 1.5 of the 4 cores, runs at the lowest CPU/IO priority and cannot use more than 3 GB.
+# 1.5 of the 3 cores it may use (core 0 stays free for the platform services), runs at the lowest
+# CPU/IO priority, is the first thing the OOM killer takes and cannot use more than 2.5 GB (T82).
 [Unit]
 Description=vehicle-platform rider-assistant LLM (llama.cpp llama-server, loopback only)
 After=network.target
 ConditionPathExists=/etc/vehicle/llama.env
+# A crash loop stops after 3 starts in 5 minutes; the platform services never depend on this unit.
+StartLimitIntervalSec=300
+StartLimitBurst=3
 
 [Service]
 Type=simple
@@ -19,17 +23,29 @@ EnvironmentFile=/etc/vehicle/llama.env
 ExecStart=/usr/local/bin/llama-server --host 127.0.0.1 --port 8081 --model ${LLAMA_MODEL} --threads ${LLAMA_THREADS} --ctx-size ${LLAMA_CTX} --parallel 1 --no-webui
 Restart=on-failure
 RestartSec=10
+# Key-off (D-138): vehicle-shutdown stops this unit first; never let it hold up the power-off.
+TimeoutStopSec=5
 # a missing model is a configuration error, not a crash: do not restart-loop
 RestartPreventExitStatus=1
 
-# Resource caps: never starve lane keeping / Kuksa on the 4-core Pi 5.
+# Resource caps (T82): never starve Kuksa, the CAN bridge, lane keeping or vehicle-server on the Pi 5.
+# Qwen2.5-1.5B Q4_K_M: ~1.1 GB weights (mmap, counted as page cache) + ~60 MB KV cache at -np 1 /
+# ctx 2048 + ~0.2 GB compute buffers = ~1.4 GB. MemoryHigh throttles and reclaims at 2G, MemoryMax kills
+# at 2560M (headroom for a 3B Q4 candidate); the rest of the 8 GB stays for the platform.
+MemoryHigh=2G
+MemoryMax=2560M
+MemorySwapMax=0
+# Core 0 is left to the platform services: the LLM runs on cores 1-3, at most 1.5 cores of them.
+CPUAffinity=1-3
+AllowedCPUs=1-3
 CPUQuota=150%
 CPUWeight=20
 Nice=10
 CPUSchedulingPolicy=batch
 IOSchedulingClass=idle
-MemoryMax=3G
-MemorySwapMax=0
+IOWeight=10
+# First victim of the kernel OOM killer.
+OOMScoreAdjust=800
 TasksMax=64
 LimitCORE=0
 

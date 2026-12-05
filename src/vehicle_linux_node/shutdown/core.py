@@ -13,6 +13,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+# Stopped first (T82): the LLM is not worth any of the D-138 shutdown budget. Non-blocking, best
+# effort (a failure is ignored; the power-off stops it anyway).
+STOP_LLM_COMMAND = ("systemctl", "stop", "--no-block", "vehicle-llama.service")
 POWEROFF_COMMAND = ("systemctl", "poweroff")
 # A request is accepted only after this many consecutive frames with the same id (0x121 is
 # sent every 100 ms, so ~0.5 s): a one-pass request (a cancelled sequence, a corrupted rt-core
@@ -76,6 +79,7 @@ class ShutdownListener:
             return
         self._request_id = req.request_id
         self._halting = True
+        self._run(STOP_LLM_COMMAND)
         self._poweroff_rc = self._run(POWEROFF_COMMAND)
 
     def finalize(self) -> None:
