@@ -13,6 +13,7 @@ from vehicle_linux_node.shutdown.canio import Codec
 from vehicle_linux_node.shutdown.core import (
     CONFIRM_FRAMES,
     POWEROFF_COMMAND,
+    STOP_LLM_COMMAND,
     SYNC_COMMAND,
     Ack,
     Request,
@@ -48,7 +49,7 @@ def test_a_request_powers_off_once_and_acknowledges_halting():
     assert listener.ack() is None
     confirm(listener, req())
     listener.on_request(req())  # repeated frames of the same sequence
-    assert run.calls == [POWEROFF_COMMAND]
+    assert run.calls == [STOP_LLM_COMMAND, POWEROFF_COMMAND]
     assert listener.ack() == Ack("HALTING", 3)
     assert listener.shutting_down
 
@@ -61,13 +62,20 @@ def test_no_request_or_no_reason_does_nothing(request_):
     assert run.calls == [] and listener.ack() is None and not listener.shutting_down
 
 
+def test_the_llm_is_stopped_before_the_power_off():
+    run = FakeRun()
+    confirm(ShutdownListener(run_command=run), req())
+    assert run.calls.index(STOP_LLM_COMMAND) < run.calls.index(POWEROFF_COMMAND)
+    assert STOP_LLM_COMMAND[-1] == "vehicle-llama.service" and "--no-block" in STOP_LLM_COMMAND
+
+
 def test_finalize_syncs_then_reports_ready_to_cut():
     run = FakeRun()
     listener = ShutdownListener(run_command=run)
     confirm(listener, req(rid=9))
     listener.finalize()
     listener.finalize()
-    assert run.calls == [POWEROFF_COMMAND, SYNC_COMMAND]
+    assert run.calls == [STOP_LLM_COMMAND, POWEROFF_COMMAND, SYNC_COMMAND]
     assert listener.ack() == Ack("READY_TO_CUT", 9)
 
 
@@ -91,7 +99,7 @@ def test_a_new_request_id_restarts_the_confirmation():
     listener.on_request(req(rid=4))
     assert run.calls == []
     confirm(listener, req(rid=4))
-    assert run.calls == [POWEROFF_COMMAND] and listener.ack() == Ack("HALTING", 4)
+    assert run.calls == [STOP_LLM_COMMAND, POWEROFF_COMMAND] and listener.ack() == Ack("HALTING", 4)
 
 
 def test_finalize_without_a_request_does_nothing():
@@ -182,7 +190,7 @@ def test_loop_acks_each_cycle_and_ends_with_ready(codec):
     assert [str(s) for s in states][0] == "HALTING"
     assert str(states[-1]) == "READY_TO_CUT"
     assert all(fid == codec.ack_frame_id for fid, _ in bus.sent)
-    assert run.calls == [POWEROFF_COMMAND, SYNC_COMMAND]
+    assert run.calls == [STOP_LLM_COMMAND, POWEROFF_COMMAND, SYNC_COMMAND]
 
 
 def test_loop_without_request_sends_nothing(codec):

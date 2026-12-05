@@ -49,8 +49,26 @@ VEHICLE_MQTT_TOKEN_FILE=/home/<user>/.config/vehicle-live.token   # the device t
 The assistant is a small open-weight model that only phrases results vehicle-mcp already computed
 (no cost, no cloud: nothing leaves the Pi). It runs as `vehicle-llama`: llama.cpp `llama-server`
 (MIT) bound to 127.0.0.1:8081, a dynamic unprivileged user, loopback-only networking, and caps so
-lane keeping keeps its timing (invariant 4): `CPUQuota=150%` of the 4 cores, `CPUWeight=20`,
-`Nice=10`, `CPUSchedulingPolicy=batch`, idle IO class, `MemoryMax=3G`, no swap. The model file is
+lane keeping keeps its timing (invariant 4). Isolation limits (T82), so the LLM can never starve
+Kuksa, the CAN bridge or vehicle-server:
+
+- Memory: `MemoryHigh=2G` (throttle and reclaim), `MemoryMax=2560M` (hard kill), no swap. Sizing for
+  Qwen2.5-1.5B Q4_K_M on the 8 GB Pi 5: about 1.1 GB weights (mmap, counted as page cache), about
+  60 MB KV cache at `--parallel 1` and ctx 2048 (28 layers, 2 KV heads, 128 dim, f16), about 0.2 GB
+  compute buffers: roughly 1.4 GB. MemoryHigh adds margin, MemoryMax leaves room for a 3B Q4 candidate.
+  The rest of the RAM stays with the platform. These are estimates until measured on the Pi.
+- CPU: `CPUAffinity=1-3` and `AllowedCPUs=1-3` keep core 0 free for the platform services,
+  `CPUQuota=150%`, `CPUWeight=20`, `Nice=10`, `CPUSchedulingPolicy=batch`.
+- IO: idle class and `IOWeight=10`. OOM: `OOMScoreAdjust=800`, so the kernel kills the LLM first.
+- Crash loop: `Restart=on-failure`, `RestartSec=10`, `StartLimitBurst=3` per 300 s, then it stays
+  down (the assistant falls back to templates).
+- Key-off (D-138): when `vehicle-shutdown` accepts a request it first runs
+  `systemctl stop --no-block vehicle-llama.service` and only then `systemctl poweroff`, so the
+  LLM gets its SIGTERM at once instead of competing with the other units for the shutdown budget.
+  `TimeoutStopSec=5` bounds its stop. This needs the same polkit right as the power-off; if the
+  stop is refused it is ignored and the power-off stops the unit as before.
+
+The model file is
 never committed. If the unit is down, vehicle-server's `/chat` falls back to the keyword matcher
 and templates.
 
@@ -119,7 +137,7 @@ and templates.
    - *Total latency, median / p95*: a spoken answer should start within a few seconds, and p95
      must stay below the vehicle-server request timeout. TTFT shows prompt-processing cost,
      tokens/s the generation speed (about 5 tokens/s or more reads as fluent).
-   - Memory (`systemctl status vehicle-llama` shows it against the 3 GB cap) and whether lane
+   - Memory (`systemctl status vehicle-llama` shows it against the 2.5 GB cap) and whether lane
      keeping missed frames during the run.
 
    Pick the smallest model that passes the first two. Record the choice in `DECISIONS.md` through

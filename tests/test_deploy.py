@@ -135,7 +135,32 @@ def test_llama_unit_is_loopback_only_low_priority_and_capped():
     assert svc["RestrictAddressFamilies"] == "AF_INET AF_INET6 AF_UNIX"
     assert int(svc["CPUQuota"].rstrip("%")) <= 200 and int(svc["Nice"]) >= 10
     assert svc["CPUSchedulingPolicy"] in ("batch", "idle") and svc["IOSchedulingClass"] == "idle"
-    assert svc["MemoryMax"] == "3G" and svc["Restart"] == "on-failure"
+    assert svc["Restart"] == "on-failure"
+
+
+def _mib(value: str) -> int:
+    return int(value[:-1]) * {"M": 1, "G": 1024}[value[-1]]
+
+
+def test_llama_unit_cannot_starve_the_platform_services():
+    """T82: memory, CPU, IO and OOM isolation, a stopped crash loop and a fast stop at key-off."""
+    unit = _unit("vehicle-llama.service")
+    svc = unit["Service"]
+    assert 1024 < _mib(svc["MemoryHigh"]) < _mib(svc["MemoryMax"]) <= 3 * 1024
+    assert svc["MemorySwapMax"] == "0"
+    cpus = {int(c) for c in svc["CPUAffinity"].replace("-", " ").split()}
+    assert svc["CPUAffinity"] == svc["AllowedCPUs"] == "1-3"
+    assert 0 not in range(
+        int(svc["CPUAffinity"].split("-")[0]), int(svc["CPUAffinity"].split("-")[1]) + 1
+    )
+    assert len(cpus) < 4 and int(svc["CPUWeight"]) <= 20 and int(svc["IOWeight"]) <= 20
+    assert int(svc["OOMScoreAdjust"]) >= 500 and int(svc["Nice"]) > 0
+    assert (
+        int(unit["Unit"]["StartLimitBurst"]) <= 5
+        and int(unit["Unit"]["StartLimitIntervalSec"]) >= 60
+    )
+    assert int(svc["TimeoutStopSec"]) <= 10
+    assert svc["NoNewPrivileges"] == "yes" and svc["MemoryDenyWriteExecute"] == "yes"
 
 
 def test_llama_is_installed_but_never_enabled_and_the_user_is_not_injected():
