@@ -39,7 +39,7 @@ def test_state_is_retained_with_every_last_value():
     tr = FakeTransport()
     p = _live(tr)
     p.ingest({"A": 1, "B": True}, 0)
-    p.ingest({"A": 2}, 100)
+    p.ingest({"A": 2}, 1000)
     state = [m for m in tr.sent if m[0] == "vehicle/dev1/state"][-1]
     assert state[2:] == (1, True)
     assert json.loads(state[1]) == {"A": 2, "B": True}
@@ -50,7 +50,8 @@ def test_rate_limit_per_signal_but_state_follows():
     p = _live(tr, rate_hz=10)  # 100 ms
     for t in range(0, 300, 20):
         p.ingest({"A": t}, t)
-    p.ingest({"B": 1}, 10)  # another signal is independent
+    p.ingest({"B": 1}, 290)  # another signal is independent
+    p.flush(1000)
     live_a = [m for m in tr.sent if m[0].endswith("/live/A")]
     assert [json.loads(m[1])["ts"] for m in live_a] == [0, 100, 200]
     assert any(m[0].endswith("/live/B") for m in tr.sent)
@@ -66,7 +67,7 @@ def test_offline_queue_is_bounded_drops_oldest_and_drains_in_order():
         p.ingest({"A": i}, i * 10)
     assert tr.sent == [] and p.backlog == 3 and p.stats.dropped == 2
     tr.connected = True
-    p.flush()
+    p.flush(50)
     values = [json.loads(m[1])["value"] for m in tr.sent if "/live/" in m[0]]
     assert values == [2, 3, 4]
     assert tr.sent[-1][0] == "vehicle/dev1/state" and tr.sent[-1][3] is True
@@ -293,3 +294,25 @@ def test_paho_queue_is_bounded(monkeypatch):
     mqtt.PahoTransport(mqtt.BrokerConfig("h", 1883, False, "d", "t"))
     assert calls["max_queued_messages_set"] == (mqtt.MAX_QUEUED_MESSAGES,)
     assert calls["max_inflight_messages_set"] == (mqtt.MAX_INFLIGHT_MESSAGES,)
+
+
+def test_state_is_sent_at_most_once_per_interval_and_never_loses_the_last_change():
+    tr = FakeTransport()
+    p = _live(tr)
+    for t in range(0, 3000, 20):
+        p.ingest({"A": t}, t)
+    states = [json.loads(m[1])["A"] for m in tr.sent if m[0].endswith("/state")]
+    assert states == [0, 1000, 2000]
+    p.flush(3000)  # the periodic flush, no new data
+    p.flush(4000)
+    states = [json.loads(m[1])["A"] for m in tr.sent if m[0].endswith("/state")]
+    assert states == [0, 1000, 2000, 2980]
+
+
+def test_a_clock_set_back_does_not_silence_the_uplink():
+    tr = FakeTransport()
+    p = _live(tr)
+    p.ingest({"A": 1}, 3_600_000)
+    p.ingest({"A": 2}, 0)  # NTP moved the wall clock back by an hour
+    assert [json.loads(m[1])["value"] for m in tr.sent if "/live/" in m[0]] == [1, 2]
+    assert json.loads(tr.sent[-1][1]) == {"A": 2}

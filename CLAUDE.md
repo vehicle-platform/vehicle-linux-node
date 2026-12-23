@@ -52,7 +52,7 @@ As built: `src/vehicle_linux_node/defs.py` (paths into the pinned defs, `load_pl
 
 ## Live uplink (as built, D-109 provisional, T8)
 
-`src/vehicle_linux_node/live/` (extras `kuksa` + `live`): `core.py` = pure `LivePublisher` (topics `vehicle/<device_id>/live/<vss path>` `{"ts","value"}`, `/health`, retained `/state`, per-signal rate limit, bounded drop-oldest offline queue), `mqtt.py` = paho MQTT 5 transport + env config (`VEHICLE_MQTT_URL`, `VEHICLE_DEVICE_ID`, `VEHICLE_MQTT_TOKEN[_FILE]`), `service.py` = Kuksa subscribe loop (paths from the defs `dbc2vss`, position excluded), CLI `vehicle-linux-node-live`. The systemd unit `vehicle-live` is installed but never enabled by `install.sh`.
+`src/vehicle_linux_node/live/` (extras `kuksa` + `live`): `core.py` = pure `LivePublisher` (topics `vehicle/<device_id>/live/<vss path>` `{"ts","value"}`, `/health`, retained `/state` with the whole map at most once per second, per-signal rate limit, bounded drop-oldest offline queue), `mqtt.py` = paho MQTT 5 transport + env config (`VEHICLE_MQTT_URL`, `VEHICLE_DEVICE_ID`, `VEHICLE_MQTT_TOKEN[_FILE]`), `service.py` = Kuksa subscribe loop (paths from the defs `dbc2vss`, position excluded), CLI `vehicle-linux-node-live`. The systemd unit `vehicle-live` is installed but never enabled by `install.sh`.
 
 ## Node-health panel (as built, L2, D-108 provisional, T7)
 
