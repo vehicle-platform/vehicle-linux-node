@@ -134,7 +134,8 @@ step_sync_envs() {
     run uv sync --project "$BASE/vehicle-server" --extra chat
   fi
   run uv sync --project "$BASE/vehicle-mcp"
-  run uv sync --project "$BASE/vehicle-linux-node"
+  # --inexact: a re-run must not remove the kuksa/live extras that install.sh added here.
+  run uv sync --inexact --project "$BASE/vehicle-linux-node"
 }
 
 step_llama_build() {
