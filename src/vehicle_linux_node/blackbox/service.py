@@ -43,7 +43,7 @@ def defs_version() -> str:
             check=True,
         ).stdout.strip()
         return out or "unknown"
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.SubprocessError):  # not found, failed or timed out
         return "unknown"
 
 
