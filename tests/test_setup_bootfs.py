@@ -44,6 +44,42 @@ def test_usb_max_current_is_appended_once():
     assert mod.with_usb_max_current(once) == once
 
 
+def test_usb_max_current_ignores_lines_that_do_not_apply():
+    for base in (
+        "#usb_max_current_enable=1\n",
+        "[cm5]\nusb_max_current_enable=1\n",
+        "usb_max_current_enable=10\n",
+    ):
+        assert mod.with_usb_max_current(base) == base + "\n[all]\nusb_max_current_enable=1\n"
+    active = "usb_max_current_enable=1\n[cm5]\ndtoverlay=dwc2\n"
+    assert mod.with_usb_max_current(active) == active
+
+
+def _fake_openssl(path: Path, body: str) -> str:
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_find_openssl_skips_one_without_sha512_crypt(tmp_path):
+    libre = _fake_openssl(tmp_path / "libre", "echo \"unknown option '-6'\" >&2; exit 1")
+    good = _fake_openssl(tmp_path / "good", "echo '$6$salt$hash'")
+    missing = str(tmp_path / "missing")
+    assert mod.find_openssl((missing, libre, good)) == good
+    assert mod.find_openssl((missing, libre)) is None
+
+
+def test_main_stops_before_the_prompts_without_a_usable_openssl(tmp_path, capsys, monkeypatch):
+    (tmp_path / "config.txt").write_text("")
+    pub = tmp_path / "key.pub"
+    pub.write_text("ssh-ed25519 AAAA dummy\n")
+    monkeypatch.setattr(mod, "find_openssl", lambda: None)
+    monkeypatch.setattr(mod, "ask_secrets", lambda user: 1 / 0)
+    assert mod.main(["--boot", str(tmp_path), "--pubkey", str(pub)]) == 1
+    assert "brew install openssl" in capsys.readouterr().out
+    assert not (tmp_path / "user-data").exists()
+
+
 def test_main_requires_pubkey_and_prints_keygen_hint(tmp_path, capsys):
     (tmp_path / "config.txt").write_text("")
     rc = mod.main(["--boot", str(tmp_path), "--pubkey", str(tmp_path / "missing.pub")])
