@@ -68,6 +68,13 @@ def test_install_script_syncs_the_kuksa_extra():
 CAN_UNITS = ("vehicle-can-platform@.service", "vehicle-can-vehicle-tap@.service")
 
 
+@pytest.mark.parametrize("name", [*CAN_UNITS, "vehicle-shutdown.service"])
+def test_units_that_open_a_can_interface_learn_which_one_is_the_vehicle_bus(name):
+    env_file = _unit(name).get("Service", "EnvironmentFile")
+    assert env_file == "-%h/.config/vehicle-can.env"
+    assert "vehicle-can.env" in (UNITS.parent / "README.md").read_text()
+
+
 def test_only_the_can_units_get_net_admin():
     for path in UNITS.glob("*.service"):
         unit = _unit(path.name)

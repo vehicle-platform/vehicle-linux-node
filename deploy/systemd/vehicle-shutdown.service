@@ -10,6 +10,8 @@ Wants=vehicle-can-platform@can0.service
 Type=simple
 WorkingDirectory=%h/vehicle-linux-node
 Environment=VEHICLE_CAN_PLATFORM_IF=can0
+# VEHICLE_CAN_TAP_IF: which interface is the vehicle bus (default can1), see deploy/README.md
+EnvironmentFile=-%h/.config/vehicle-can.env
 ExecStart=%h/vehicle-linux-node/.venv/bin/vehicle-linux-node-shutdown --interface ${VEHICLE_CAN_PLATFORM_IF}
 Restart=on-failure
 RestartSec=2

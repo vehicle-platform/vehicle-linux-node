@@ -71,3 +71,14 @@ def test_tap_role_still_works_on_the_tap_interface():
 def test_bad_interface_names_are_rejected(bad):
     with pytest.raises(SystemExit):
         canif.commands_for("vehicle-tap", bad)
+
+
+def test_tap_role_is_refused_on_an_interface_the_platform_role_does_not_know(monkeypatch):
+    """Else `vehicle-tap can0` came up while `platform can0` was still allowed in normal mode."""
+    monkeypatch.delenv("VEHICLE_CAN_TAP_IF", raising=False)
+    with pytest.raises(SystemExit, match="VEHICLE_CAN_TAP_IF=can0"):
+        canif.commands_for("vehicle-tap", "can0")
+    monkeypatch.setenv("VEHICLE_CAN_TAP_IF", "can0")
+    assert canif.commands_for("vehicle-tap", "can0")
+    with pytest.raises(SystemExit, match="invariant 1"):
+        canif.commands_for("platform", "can0")

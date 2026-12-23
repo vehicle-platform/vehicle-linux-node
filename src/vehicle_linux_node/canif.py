@@ -43,6 +43,15 @@ def tap_interface() -> str:
     return os.environ.get(TAP_IF_ENV) or DEFAULT_TAP_IF
 
 
+def refuse_tap(ifname: str, use: str, tap_if: str | None = None) -> None:
+    """Exit when ``ifname`` is the vehicle-bus tap: ``use`` would transmit or acknowledge there."""
+    if ifname == (tap_if or tap_interface()):
+        raise SystemExit(
+            f"refusing {use} on {ifname}: it is the configured vehicle-tap interface "
+            f"({TAP_IF_ENV}); nothing here may transmit or acknowledge ECU frames (invariant 1)"
+        )
+
+
 def platform_commands(ifname: str, bitrate: int) -> list[list[str]]:
     return [
         ["ip", "link", "set", ifname, "down"],
@@ -78,13 +87,14 @@ def commands_for(
 ) -> list[list[str]]:
     validate_ifname(ifname)
     tap_if = tap_if or tap_interface()
-    if role == "platform" and ifname == tap_if:
-        raise SystemExit(
-            f"refusing role 'platform' on {ifname}: it is the configured vehicle-tap "
-            f"interface ({TAP_IF_ENV}); the platform role is normal mode and would "
-            "acknowledge ECU frames (invariant 1)"
-        )
+    if role == "platform":
+        refuse_tap(ifname, "role 'platform'", tap_if)
     if role == "vehicle-tap":
+        if ifname != tap_if:  # else the platform role would not know this interface is the tap
+            raise SystemExit(
+                f"refusing role 'vehicle-tap' on {ifname}: the configured vehicle-tap interface "
+                f"is {tap_if}; set {TAP_IF_ENV}={ifname} (see deploy/README.md)"
+            )
         return vehicle_tap_commands(ifname, defs.vehicle_bus_bitrate())
     if role == "platform":
         bitrate = defs.platform_bus_bitrate()
