@@ -20,6 +20,11 @@ units bind to `sys-subsystem-net-devices-<if>.device`.
 
 The platform bus bitrate is read from the `Baudrate` attribute of `platform.dbc` (defs >= v0.28.0); there is no CLI override.
 
+The vehicle bus tap is `can1` unless you say otherwise. If it is wired to another interface, create
+`~/.config/vehicle-can.env` with one line, `VEHICLE_CAN_TAP_IF=<if>`, before enabling the units. The
+tap unit starts only on that interface, and the platform unit and `vehicle-shutdown` refuse it, so
+nothing on the Pi transmits or acknowledges on the vehicle bus (invariant 1).
+
 ## Live uplink (`vehicle-live`, D-109 provisional)
 
 Subscribes the databroker over gRPC and publishes to the vehicle-server MQTT broker. Off until you
@@ -27,7 +32,7 @@ configure it: create `~/.config/vehicle-live.env` (mode 0600, never committed), 
 `sudo systemctl enable --now vehicle-live`.
 
 ```
-VEHICLE_MQTT_URL=mqtts://broker.example:8883   # plain mqtt:// only to loopback/private/.local hosts (else --allow-plaintext); never with position
+VEHICLE_MQTT_URL=mqtts://broker.example:8883   # plain mqtt:// only to loopback/private/.local hosts (else --allow-plaintext or VEHICLE_MQTT_ALLOW_PLAINTEXT=1); never with position
 VEHICLE_DEVICE_ID=<device id>                  # MQTT username and topic prefix
 VEHICLE_MQTT_TOKEN_FILE=/home/<user>/.config/vehicle-live.token   # the device token (D-077 item 3)
 # optional: VEHICLE_LIVE_RATE_HZ=10  VEHICLE_LIVE_QUEUE_MAX=10000  VEHICLE_LIVE_HEALTH_FILE=<json>

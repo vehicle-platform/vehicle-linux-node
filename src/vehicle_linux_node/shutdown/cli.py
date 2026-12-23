@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interface", default=DEFAULT_IF, help="platform-bus SocketCAN interface")
     args = parser.parse_args(argv)
     ifname = canif.validate_ifname(args.interface)
+    canif.refuse_tap(ifname, "the shutdown listener")
     codec = Codec()
     bus = SocketCan(ifname, codec.request_frame_id)
     bus.settimeout(CYCLE_S)
