@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import sys
+import types
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -275,3 +279,58 @@ def test_defs_position_vectors():
     for case in vectors["is_position_key"]:
         if case["expected"]:
             assert is_position_path(case["name"]), case["name"]  # never looser than the floor
+
+
+def test_sigterm_writes_the_open_event(tmp_path: Path, monkeypatch):
+    class FakeVSS:
+        def __init__(self, host, port):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def subscribe_current_values(self, paths):
+            yield {"Vehicle.Speed": types.SimpleNamespace(value=42.0)}
+            service.fire_trigger(tmp_path, "crash")
+            os.kill(os.getpid(), signal.SIGTERM)
+            yield {}
+
+    mod = types.ModuleType("kuksa_client.grpc")
+    mod.VSSClient = FakeVSS
+    monkeypatch.setitem(sys.modules, "kuksa_client", types.ModuleType("kuksa_client"))
+    monkeypatch.setitem(sys.modules, "kuksa_client.grpc", mod)
+
+    # Without a handler the signal would kill the test process: this one only marks the failure.
+    def not_handled(_signum, _frame):
+        raise AssertionError("the CLI installed no SIGTERM handler")
+
+    previous = signal.signal(signal.SIGTERM, not_handled)
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["--dir", str(tmp_path), "run"])
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert stopped.value.code == 0
+    (event,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    meta = json.loads((event / META_FILE).read_text())
+    assert meta["reasons"] == ["crash"]
+    assert meta["pre_samples"] == 1
+
+
+def test_close_shortens_the_post_window_and_is_a_no_op_without_an_event(tmp_path: Path):
+    now = {"ms": 0}
+    rec = service.Recorder(
+        tmp_path, pre_ms=1000, post_ms=5000, max_events=5, clock_ms=lambda: now["ms"]
+    )
+    rec.close()
+    assert rec.written == []
+    rec.ingest({"Vehicle.Speed": 1.0})
+    rec.box.trigger("crash", 0)
+    now["ms"] = 700
+    rec.close()
+    rec.close()
+    assert len(rec.written) == 1
+    assert json.loads((rec.written[0] / META_FILE).read_text())["close_ms"] == 700
