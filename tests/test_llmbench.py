@@ -39,6 +39,13 @@ def test_unreadable_number_is_never_grounded():
     assert lb.ungrounded_numbers("Değer 1.2,3.4 oldu", {"x": 1.2}) == ["1.2,3.4"]
 
 
+def test_number_glued_to_punctuation_is_still_checked():
+    result = {"max_speed_kmh": 88.5}
+    for answer in ("That was fine.120 km/h.", "Top speed:,120 km/h", "About ...120 km/h"):
+        assert lb.ungrounded_numbers(answer, result) == ["120"]
+    assert lb.ungrounded_numbers("All good.88.5 km/h, then 88.5.", result) == []
+
+
 def test_every_builtin_prompt_is_synthetic_and_self_consistent():
     assert len(lb.PROMPTS) == 10
     for prompt in lb.PROMPTS:

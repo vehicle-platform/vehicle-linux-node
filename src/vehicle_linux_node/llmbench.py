@@ -98,7 +98,9 @@ PROMPTS: tuple[BenchPrompt, ...] = (
 
 # ---- number grounding (mirrors vehicle-server's chat/numbers.py) -----------------------------
 
-_NUMBER_RE = re.compile(r"(?<![\d.,])(?P<sign>[-−])?(?P<body>\d+(?:[.,]\d+)*)")
+# A separator before the number belongs to it only after a digit: in "fine.120 km/h" the full
+# stop ends a sentence.
+_NUMBER_RE = re.compile(r"(?<!\d)(?<!\d[.,])(?P<sign>[-−])?(?P<body>\d+(?:[.,]\d+)*)")
 _EPS = 1e-9
 Reading = tuple[float, int]  # (signed value, decimals as written)
 
