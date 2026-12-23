@@ -15,6 +15,11 @@ from vehicle_linux_node import defs
 from vehicle_linux_node.shutdown.core import Ack, Request
 
 CAN_FRAME = struct.Struct("=IB3x8s")
+# linux/can.h: the top bits of can_id. In the filter mask they must be 0, so an extended frame
+# with the same low 11 bits, or a remote frame, never reads as a request.
+CAN_EFF_FLAG = 0x80000000
+CAN_RTR_FLAG = 0x40000000
+CAN_SFF_MASK = 0x7FF
 REQUEST_MESSAGE = "ShutdownRequest"
 ACK_MESSAGE = "ShutdownAck"
 
@@ -78,7 +83,7 @@ class SocketCan:
         self._sock.setsockopt(
             sol_can_raw,
             can_raw_filter,
-            struct.pack("=II", request_frame_id, 0x7FF),
+            struct.pack("=II", request_frame_id, CAN_EFF_FLAG | CAN_RTR_FLAG | CAN_SFF_MASK),
         )
         self._sock.bind((ifname,))
 
@@ -91,7 +96,7 @@ class SocketCan:
         except TimeoutError:
             return None
         can_id, dlc, data = CAN_FRAME.unpack(raw)
-        return can_id & 0x7FF, data[:dlc]
+        return can_id, data[:dlc]  # flags stay: an extended frame never equals a standard id
 
     def send(self, frame_id: int, data: bytes) -> None:
         self._sock.send(CAN_FRAME.pack(frame_id, len(data), data.ljust(8, b"\0")))
