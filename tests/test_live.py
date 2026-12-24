@@ -293,3 +293,27 @@ def test_paho_queue_is_bounded(monkeypatch):
     mqtt.PahoTransport(mqtt.BrokerConfig("h", 1883, False, "d", "t"))
     assert calls["max_queued_messages_set"] == (mqtt.MAX_QUEUED_MESSAGES,)
     assert calls["max_inflight_messages_set"] == (mqtt.MAX_INFLIGHT_MESSAGES,)
+
+
+def test_a_changed_flag_goes_before_the_values_of_its_batch():
+    t = FakeTransport()
+    p = LivePublisher("pi5", t)
+    p.ingest({"Vehicle.Voltage": 14.0, "Vehicle.VoltageValid": True}, now_ms=1000)
+    p.ingest({"Vehicle.Voltage": 0.0, "Vehicle.VoltageValid": False}, now_ms=1100)
+    p.ingest({"Vehicle.Voltage": 0.0, "Vehicle.VoltageValid": False}, now_ms=1200)  # unchanged
+    live = [topic.rsplit(".", 1)[-1] for topic, *_ in t.sent if "/live/" in topic]
+    assert live == ["VoltageValid", "Voltage"] * 2 + ["Voltage", "VoltageValid"]
+
+
+def test_the_rate_limit_never_holds_back_a_flag_change():
+    t = FakeTransport()
+    p = LivePublisher("pi5", t, rate_hz=10)
+    for ts, valid in ((1000, True), (1020, True), (1050, False), (1060, False), (1080, True)):
+        p.ingest({"Vehicle.VoltageValid": valid}, now_ms=ts)
+    sent = [json.loads(m[1]) for m in t.sent if "/live/" in m[0]]
+    assert sent == [
+        {"ts": 1000, "value": True},
+        {"ts": 1050, "value": False},
+        {"ts": 1080, "value": True},
+    ]
+    assert p.stats.rate_limited == 2

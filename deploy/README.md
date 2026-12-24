@@ -37,7 +37,8 @@ VEHICLE_MQTT_TOKEN_FILE=/home/<user>/.config/vehicle-live.token   # the device t
   `vehicle/<device_id>/health` (the D-079 window summary dict, published whenever
   `VEHICLE_LIVE_HEALTH_FILE` changes); retained `vehicle/<device_id>/state` with the last value of
   every signal as one JSON object. Signal names are the VSS paths of the defs `dbc2vss` mapping.
-- Per-signal rate limit (default 10 Hz; dropped updates still update `state`). While the broker is
+- Per-signal rate limit (default 10 Hz; dropped updates still update `state`). A changed boolean (a
+  validity flag) is never held back and goes before the numbers of its batch. While the broker is
   unreachable messages wait in a bounded in-memory queue (default 10000, oldest dropped, drops
   counted and logged at exit); the post-ride bulk upload is unchanged.
 - Position paths are not published unless `--include-position` is added (D-076, own server only).

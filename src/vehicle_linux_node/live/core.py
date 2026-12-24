@@ -85,20 +85,33 @@ class LivePublisher:
 
     def ingest(self, updates: Mapping[str, object], now_ms: int) -> None:
         """Take one batch of Kuksa updates. The state map always follows; live is rate-limited."""
-        for signal, value in updates.items():
+        for signal, value in sorted(updates.items(), key=self._flag_change_first):
             if not publishable(value):
                 self.stats.rejected += 1
                 continue
+            flag_change = self._is_flag_change(signal, value)
             if self._state.get(signal, _MISSING) != value:
                 self._state[signal] = value
                 self._state_dirty = True
-            last = self._last_sent.get(signal)
+            last = None if flag_change else self._last_sent.get(signal)
             if last is not None and now_ms - last < self._min_interval_ms:
                 self.stats.rate_limited += 1
                 continue
             self._last_sent[signal] = now_ms
             self._send(live_topic(self.device_id, signal), encode_live(now_ms, value))
         self.flush()
+
+    def _is_flag_change(self, signal: str, value: object) -> bool:
+        return isinstance(value, bool) and self._state.get(signal, _MISSING) != value
+
+    def _flag_change_first(self, update: tuple[str, object]) -> bool:
+        """Sort key: changed booleans, then the rest in the given order.
+
+        A validity flag is a signal of its own. The receiver applies it to the values that
+        come after it, so a value must not overtake the flag that calls it invalid. For the
+        same reason the rate limit never holds back a change of a boolean.
+        """
+        return not self._is_flag_change(*update)
 
     def publish_health(self, summary: Mapping[str, object]) -> None:
         self._send(
