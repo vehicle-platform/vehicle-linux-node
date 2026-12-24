@@ -66,6 +66,7 @@ class LivePublisher:
     transport: Transport
     rate_hz: float = 10.0
     queue_max: int = 10_000
+    state_interval_ms: int = 1000  # one message carries the whole map, far larger than a live one
     stats: Stats = field(default_factory=Stats)
 
     def __post_init__(self) -> None:
@@ -77,6 +78,7 @@ class LivePublisher:
         self._last_sent: dict[str, int] = {}
         self._state: dict[str, object] = {}
         self._state_dirty = False
+        self._state_sent_ms: int | None = None
         self._queue: deque[tuple[str, bytes]] = deque()
 
     @property
@@ -84,7 +86,7 @@ class LivePublisher:
         return len(self._queue)
 
     def ingest(self, updates: Mapping[str, object], now_ms: int) -> None:
-        """Take one batch of Kuksa updates. The state map always follows; live is rate-limited."""
+        """Take one batch of Kuksa updates; live is rate-limited per signal, state as a whole."""
         for signal, value in sorted(updates.items(), key=self._flag_change_first):
             if not publishable(value):
                 self.stats.rejected += 1
@@ -94,12 +96,12 @@ class LivePublisher:
                 self._state[signal] = value
                 self._state_dirty = True
             last = None if flag_change else self._last_sent.get(signal)
-            if last is not None and now_ms - last < self._min_interval_ms:
+            if last is not None and 0 <= now_ms - last < self._min_interval_ms:
                 self.stats.rate_limited += 1
                 continue
             self._last_sent[signal] = now_ms
             self._send(live_topic(self.device_id, signal), encode_live(now_ms, value))
-        self.flush()
+        self.flush(now_ms)
 
     def _is_flag_change(self, signal: str, value: object) -> bool:
         return isinstance(value, bool) and self._state.get(signal, _MISSING) != value
@@ -117,20 +119,30 @@ class LivePublisher:
         self._send(
             health_topic(self.device_id), json.dumps(summary, separators=(",", ":")).encode()
         )
-        self.flush()
+        self._drain()
 
-    def flush(self) -> None:
-        """Drain the offline queue in order, then the retained state if it changed."""
+    def flush(self, now_ms: int) -> None:
+        """Drain the offline queue in order, then the retained state if it changed and is due.
+
+        Call it periodically too: the last change before a quiet spell goes out with a later flush.
+        """
+        self._drain()
+        sent = self._state_sent_ms
+        if sent is not None and 0 <= now_ms - sent < self.state_interval_ms:
+            return
+        if self._state_dirty and not self._queue and self.transport.connected:
+            payload = json.dumps(self._state, separators=(",", ":"), sort_keys=True).encode()
+            if self.transport.publish(state_topic(self.device_id), payload, QOS, True):
+                self._state_dirty = False
+                self._state_sent_ms = now_ms
+
+    def _drain(self) -> None:
         while self._queue and self.transport.connected:
             topic, payload = self._queue[0]
             if not self.transport.publish(topic, payload, QOS, False):
                 return
             self._queue.popleft()
             self.stats.published += 1
-        if self._state_dirty and not self._queue and self.transport.connected:
-            payload = json.dumps(self._state, separators=(",", ":"), sort_keys=True).encode()
-            if self.transport.publish(state_topic(self.device_id), payload, QOS, True):
-                self._state_dirty = False
 
     def _send(self, topic: str, payload: bytes) -> None:
         if len(self._queue) >= self.queue_max:
