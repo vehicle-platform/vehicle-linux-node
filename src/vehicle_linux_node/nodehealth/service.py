@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
+from vehicle_linux_node.databroker import check_stopped
 from vehicle_linux_node.nodehealth.core import NodeHealth, all_paths, render
 
 
@@ -44,4 +45,5 @@ def run(
                 for path, dp in updates.items():
                     if dp is not None and dp.value is not None:
                         health.ingest(path, dp.value, _ts_ms(dp.timestamp, now))
+    check_stopped(stop)
     return health
