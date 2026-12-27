@@ -171,6 +171,8 @@ def test_run_with_fake_kuksa(monkeypatch, tmp_path):
         {"Vehicle.Speed": dp(value=6.0), "Vehicle.Rpm": dp(value=900)},
     ]
 
+    stop = threading.Event()
+
     class FakeVSS:
         def __init__(self, host, port):
             assert (host, port) == ("127.0.0.1", 55555)
@@ -184,6 +186,7 @@ def test_run_with_fake_kuksa(monkeypatch, tmp_path):
         def subscribe_current_values(self, paths):
             assert "Vehicle.Speed" in paths
             yield from batches
+            stop.set()
 
     mod = types.ModuleType("kuksa_client.grpc")
     mod.VSSClient = FakeVSS
@@ -196,7 +199,7 @@ def test_run_with_fake_kuksa(monkeypatch, tmp_path):
         tr,
         "dev1",
         paths=["Vehicle.Speed", "Vehicle.Rpm"],
-        stop=threading.Event(),
+        stop=stop,
         clock=lambda: next(ticks),
     )
     topics = [m[0] for m in tr.sent]

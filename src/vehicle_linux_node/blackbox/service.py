@@ -21,6 +21,7 @@ from pathlib import Path
 from vehicle_linux_node import defs
 from vehicle_linux_node.blackbox.core import BlackBox, Event, Sample, is_position_path
 from vehicle_linux_node.blackbox.store import private_mkdir, prune, write_event, write_private
+from vehicle_linux_node.databroker import check_stopped
 
 log = logging.getLogger(__name__)
 TRIGGER_FILE = "trigger"
@@ -205,6 +206,7 @@ def run(
                         if dp is not None and dp.value is not None
                     }
                 )
+        check_stopped(stop)
     finally:
         recorder.close()
     return recorder

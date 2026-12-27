@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from vehicle_linux_node.blackbox.service import default_paths
+from vehicle_linux_node.databroker import check_stopped
 from vehicle_linux_node.live.core import Clock, LivePublisher, Transport
 
 log = logging.getLogger(__name__)
@@ -92,5 +93,6 @@ def run(
             }
             with lock:
                 live.ingest(batch, clock())
+    check_stopped(stop)
     log.info("live stats: %s", live.stats)
     return live
