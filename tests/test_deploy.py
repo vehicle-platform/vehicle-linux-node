@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import configparser
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -226,3 +229,46 @@ def test_fetch_model_refuses_unknown_and_unverified_models(tmp_path):
     )
     assert refused.returncode == 1 and "not pinned" in refused.stdout
     assert not (tmp_path / "models").exists()
+
+
+def _install_units(home: Path, checkout: Path, out: Path) -> None:
+    """Run the real install.sh from ``checkout`` with stubs for everything that needs a Pi."""
+    shutil.copytree(UNITS.parent, checkout / "deploy")
+    stubs = home / "stubs"
+    stubs.mkdir()
+    out.mkdir()
+    for name in ("uv", "docker", "git"):
+        (stubs / name).write_text("#!/bin/sh\nexit 0\n")
+    # `sudo install -m 0644 FILES... /etc/systemd/system/` copies to ``out``; the rest does nothing.
+    (stubs / "sudo").write_text(
+        '#!/bin/sh\n[ "$1" = install ] || exit 0\nshift 3\n'
+        f'for f in "$@"; do [ -f "$f" ] && cp "$f" "{out}/"; done\nexit 0\n'
+    )
+    for stub in stubs.iterdir():
+        stub.chmod(0o755)
+    env = {**os.environ, "HOME": str(home), "PATH": f"{stubs}:{os.environ['PATH']}"}
+    subprocess.run(["sh", "deploy/install.sh"], cwd=checkout, env=env, check=True)
+
+
+@pytest.mark.parametrize("checkout", ["vehicle-linux-node", "vehicle-platform/vehicle-linux-node"])
+def test_installed_units_run_from_the_checkout_they_were_installed_from(tmp_path, checkout):
+    home = tmp_path.resolve()
+    root = home / checkout
+    _install_units(home, root, home / "units")
+    units = {p.name: p.read_text() for p in (home / "units").iterdir()}
+    assert units.keys() == {p.name for p in UNITS.glob("*.service")}
+    for name, text in units.items():
+        assert "%h" not in text, name
+        if name == "vehicle-server.service":  # another repo, always under ~/vehicle-platform
+            continue
+        for line in text.splitlines():
+            if line.startswith("WorkingDirectory=") or ".venv/bin/" in line:
+                assert f"={root}" in line, (name, line)
+    blackbox = units["vehicle-blackbox.service"]
+    assert "\nUser=" in blackbox
+    assert f"ReadWritePaths={home}/vehicle-data" in blackbox
+
+
+def test_a_provision_re_run_keeps_the_extras_of_the_installer():
+    script = (UNITS.parent / "pi" / "provision.sh").read_text()
+    assert 'uv sync --inexact --project "$BASE/vehicle-linux-node"' in script

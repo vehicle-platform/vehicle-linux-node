@@ -100,6 +100,13 @@ class BlackBox:
             return event
         return None
 
+    def finish(self, now_ms: int) -> Event | None:
+        """Close the open event early; ``close_ms`` then shows the shortened post window."""
+        event, self._open = self._open, None
+        if event is not None:
+            event.close_ms = min(event.close_ms, now_ms)
+        return event
+
     @property
     def open_event(self) -> Event | None:
         return self._open

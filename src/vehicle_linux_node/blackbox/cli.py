@@ -5,12 +5,18 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 from pathlib import Path
 
 from vehicle_linux_node.blackbox import service
 
 DEFAULT_DIR = Path(os.environ.get("VEHICLE_BLACKBOX_DIR", "blackbox"))
 DEFAULT_ADDR = os.environ.get("VEHICLE_KUKSA_ADDR", "127.0.0.1:55555")
+
+
+def _terminate(_signum: int, _frame: object) -> None:
+    """Unwind the blocking subscription, so ``service.run`` writes the open event."""
+    raise SystemExit(0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
         print(service.fire_trigger(args.dir, args.reason))
         return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    signal.signal(signal.SIGTERM, _terminate)  # systemd stop, also at key-off
     service.run(
         args.address,
         args.dir,

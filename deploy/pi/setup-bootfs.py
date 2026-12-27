@@ -32,6 +32,12 @@ DEFAULT_BOOT = Path("/Volumes/bootfs")
 DEFAULT_PUBKEY = Path.home() / ".ssh" / "vehiclepi_ed25519.pub"
 USB_LINE = "usb_max_current_enable=1"
 MIN_PASSWORD = 8
+# macOS ships LibreSSL as /usr/bin/openssl, which has no `passwd -6`; Homebrew's OpenSSL has it.
+OPENSSL_CANDIDATES = (
+    "openssl",
+    "/opt/homebrew/opt/openssl/bin/openssl",
+    "/usr/local/opt/openssl/bin/openssl",
+)
 
 
 def q(text: str) -> str:
@@ -80,16 +86,39 @@ def build_network_config(*, ssid: str, password: str, country: str) -> str:
 
 
 def with_usb_max_current(config_txt: str) -> str:
-    """config.txt with usb_max_current_enable=1 appended once (idempotent)."""
-    if USB_LINE in config_txt:
-        return config_txt
+    """config.txt with usb_max_current_enable=1 appended once (idempotent).
+
+    Only an active line that applies to every board counts: not a comment, and not one under a
+    conditional section such as [cm5].
+    """
+    section = "[all]"
+    for raw in config_txt.splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            section = line.lower()
+        elif line == USB_LINE and section == "[all]":
+            return config_txt
     return config_txt.rstrip("\n") + f"\n\n[all]\n{USB_LINE}\n"
 
 
-def hash_password(password: str) -> str:
+def find_openssl(candidates: tuple[str, ...] = OPENSSL_CANDIDATES) -> str | None:
+    """The first openssl that can make a SHA-512 crypt hash (tried with a dummy value)."""
+    for exe in candidates:
+        try:
+            proc = subprocess.run(
+                [exe, "passwd", "-6", "-stdin"], input="probe", capture_output=True, text=True
+            )
+        except OSError:
+            continue
+        if proc.returncode == 0 and proc.stdout.startswith("$6$"):
+            return exe
+    return None
+
+
+def hash_password(password: str, openssl: str = "openssl") -> str:
     """SHA-512 crypt through openssl; the password goes over stdin, never argv."""
     proc = subprocess.run(
-        ["openssl", "passwd", "-6", "-stdin"],
+        [openssl, "passwd", "-6", "-stdin"],
         input=password,
         capture_output=True,
         text=True,
@@ -137,6 +166,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"missing {args.pubkey}; create it with:")
         print(f"  ssh-keygen -t ed25519 -f {args.pubkey.with_suffix('')} -C vehiclepi")
         return 1
+    openssl = find_openssl()
+    if openssl is None:
+        print("no openssl with `passwd -6` found (the one macOS ships is LibreSSL, without it).")
+        print("Install OpenSSL, on macOS: brew install openssl")
+        return 1
     secrets = ask_secrets(args.user)
     if secrets is None:
         return 1
@@ -145,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         build_user_data(
             hostname=args.hostname,
             user=args.user,
-            pw_hash=hash_password(password),
+            pw_hash=hash_password(password, openssl),
             pubkey=args.pubkey.read_text(),
         )
     )

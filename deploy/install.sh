@@ -30,13 +30,15 @@ chmod 700 "$HOME/vehicle-data" "$HOME/vehicle-data/blackbox"
 # User= goes into every unit. The two vehicle-can-* units get CAP_NET_ADMIN (and only
 # they) from their unit files, so `ip link set` works without root.
 # %h in the units resolves to the invoking user's home only for user units; for system
-# units we substitute it here so the services run as this user from this checkout.
+# units we substitute it here so the services run as this user from this checkout. The units name
+# the default checkout, %h/vehicle-linux-node; provision.sh clones to ~/vehicle-platform instead.
 tmp=$(mktemp -d)
 for unit in deploy/systemd/*.service; do
   if grep -q '^DynamicUser=yes$' "$unit"; then
     sed -e "s|%h|$HOME|g" "$unit" > "$tmp/$(basename "$unit")"   # own user, no User= (vehicle-llama)
   else
-    sed -e "s|%h|$HOME|g" -e "/^\[Service\]/a User=$(id -un)" "$unit" > "$tmp/$(basename "$unit")"
+    sed -e "s|%h/vehicle-linux-node|$here|g" -e "s|%h|$HOME|g" -e "/^\[Service\]/a\\
+User=$(id -un)" "$unit" > "$tmp/$(basename "$unit")"
   fi
 done
 sudo install -m 0644 "$tmp"/*.service /etc/systemd/system/
