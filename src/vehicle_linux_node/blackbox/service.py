@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from vehicle_linux_node import defs
-from vehicle_linux_node.blackbox.core import BlackBox, Sample, is_position_path
+from vehicle_linux_node.blackbox.core import BlackBox, Event, Sample, is_position_path
 from vehicle_linux_node.blackbox.store import private_mkdir, prune, write_event, write_private
 
 log = logging.getLogger(__name__)
@@ -96,6 +96,7 @@ class Recorder:
         self.clock_ms = clock_ms
         self._lock = threading.Lock()
         self.written: list[Path] = []
+        self._unwritten: Event | None = None  # closed, not on disk yet
         self._defs_version = defs_version()
 
     def ingest(self, updates: dict[str, object]) -> None:
@@ -109,21 +110,40 @@ class Recorder:
         """Consume pending triggers and close a due event; called periodically."""
         now = self.clock_ms()
         with self._lock:
-            for reason in read_triggers(self.out_dir):
-                log.info("trigger: %s", reason)
-                self.box.trigger(reason, now)
+            self._take_triggers(now)
             self._close_if_due(now)
+
+    def close(self) -> None:
+        """Write what is still open: the service is stopping (key-off, broker gone)."""
+        now = self.clock_ms()
+        with self._lock:
+            if self._unwritten is not None:  # the stop interrupted a write
+                self._write(self._unwritten)
+            self._take_triggers(now)
+            event = self.box.finish(now)
+            if event is not None:
+                self._write(event)
+
+    def _take_triggers(self, now: int) -> None:
+        for reason in read_triggers(self.out_dir):
+            log.info("trigger: %s", reason)
+            self.box.trigger(reason, now)
 
     def _close_if_due(self, now: int) -> None:
         event = self.box.step(now)
-        if event is None:
-            return
+        if event is not None:
+            self._write(event)
+
+    def _write(self, event: Event) -> None:
+        self._unwritten = event
         try:
             written = write_event(event, self.out_dir, defs_version=self._defs_version)
         except OSError:
             # ENOSPC/EACCES must not kill the recorder; this event is lost, the next works.
             log.exception("cannot write event %d to %s", event.event_id, self.out_dir)
+            self._unwritten = None
             return
+        self._unwritten = None
         self.written.append(written)
         prune(self.out_dir, self.max_events)
         log.info("event %d written to %s (%d samples)", event.event_id, written, len(event.samples))
@@ -173,15 +193,18 @@ def run(
     threading.Thread(
         target=poll_loop, args=(recorder, stop, poll_s), name="blackbox-poll", daemon=True
     ).start()
-    with VSSClient(host, int(port)) as client:
-        for updates in client.subscribe_current_values(paths):
-            if stop.is_set():
-                break
-            recorder.ingest(
-                {
-                    p: dp.value
-                    for p, dp in updates.items()
-                    if dp is not None and dp.value is not None
-                }
-            )
+    try:
+        with VSSClient(host, int(port)) as client:
+            for updates in client.subscribe_current_values(paths):
+                if stop.is_set():
+                    break
+                recorder.ingest(
+                    {
+                        p: dp.value
+                        for p, dp in updates.items()
+                        if dp is not None and dp.value is not None
+                    }
+                )
+    finally:
+        recorder.close()
     return recorder
