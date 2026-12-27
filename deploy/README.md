@@ -1,7 +1,8 @@
 # Deploying vehicle-linux-node on the Raspberry Pi 5
 
 Plain systemd services, no Kanto (CLAUDE.md). Everything runs from a user checkout in
-`$HOME/vehicle-linux-node`; `deploy/install.sh` syncs the environment and installs the units.
+`$HOME/vehicle-linux-node` or, after `deploy/pi/provision.sh`, `$HOME/vehicle-platform/vehicle-linux-node`;
+`deploy/install.sh` syncs the environment and installs the units with the path of the checkout it runs from.
 
 | Unit | Role | Notes |
 |---|---|---|
