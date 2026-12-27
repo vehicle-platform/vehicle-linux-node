@@ -78,7 +78,7 @@ def run(
                 summary = health.poll()
                 if summary is not None:
                     live.publish_health(summary)
-                live.flush()  # reconnect: drain the backlog even if Kuksa is quiet
+                live.flush(clock())  # reconnect or a due state, even if Kuksa is quiet
             stop.wait(poll_s)
 
     threading.Thread(target=housekeeping, name="live-housekeeping", daemon=True).start()
