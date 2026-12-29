@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import configparser
+import struct
+import types
 from pathlib import Path
 
 import pytest
 
 from vehicle_linux_node import defs
-from vehicle_linux_node.shutdown import cli
+from vehicle_linux_node.shutdown import canio, cli
 from vehicle_linux_node.shutdown.canio import Codec
 from vehicle_linux_node.shutdown.core import (
     CONFIRM_FRAMES,
@@ -215,3 +217,43 @@ def test_unit_is_disabled_by_default_and_hardened():
     )
     assert unit.get("Service", "RestrictAddressFamilies") == "AF_CAN AF_UNIX"
     assert "disabled by default" in UNIT.read_text(encoding="utf-8").lower()
+
+
+class FakeRawSocket:
+    """A SocketCAN raw socket with the kernel's rule: received & mask == id & mask."""
+
+    def __init__(self, *_args):
+        self.queue: list[bytes] = []
+        self.filter = (0, 0)
+
+    def setsockopt(self, _level, _name, value):
+        self.filter = struct.unpack("=II", value)
+
+    def bind(self, _address):
+        pass
+
+    def deliver(self, can_id: int, data: bytes) -> bool:
+        wanted, mask = self.filter
+        if can_id & mask != wanted & mask:
+            return False
+        self.queue.append(struct.pack("=IB3x8s", can_id, len(data), data.ljust(8, b"\0")))
+        return True
+
+    def recv(self, _size):
+        return self.queue.pop(0)
+
+
+def test_only_the_standard_data_frame_reaches_the_listener(codec, monkeypatch):
+    raw = FakeRawSocket()
+    fake = types.SimpleNamespace(
+        AF_CAN=29, SOCK_RAW=3, CAN_RAW=1, SOL_CAN_RAW=101, CAN_RAW_FILTER=1, socket=lambda *_: raw
+    )
+    monkeypatch.setattr(canio, "socket", fake)
+    bus = canio.SocketCan("can0", codec.request_frame_id)
+    data = request_bytes(codec, SHUTDOWN_REQUEST=1, SHUTDOWN_REASON=1, SHUTDOWN_REQUEST_ID=4)
+    rid = codec.request_frame_id
+    assert not raw.deliver(0x80000000 | rid, data)  # extended, same low 11 bits
+    assert not raw.deliver(0x80000000 | 0x18DA0000 | rid, data)
+    assert not raw.deliver(0x40000000 | rid, b"")  # remote frame
+    assert raw.deliver(rid, data)
+    assert bus.recv() == (rid, data)
