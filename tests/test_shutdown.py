@@ -43,6 +43,16 @@ def confirm(listener, request_):
         listener.on_request(request_)
 
 
+def test_the_listener_refuses_the_vehicle_bus_interface(monkeypatch):
+    def no_socket(*_args):
+        raise AssertionError("a socket was opened on the vehicle bus")
+
+    monkeypatch.setattr(cli, "SocketCan", no_socket)
+    monkeypatch.setenv("VEHICLE_CAN_TAP_IF", "can0")
+    with pytest.raises(SystemExit, match="invariant 1"):
+        cli.main(["--interface", "can0"])
+
+
 def test_a_request_powers_off_once_and_acknowledges_halting():
     run = FakeRun()
     listener = ShutdownListener(run_command=run)

@@ -9,6 +9,8 @@ BindsTo=sys-subsystem-net-devices-%i.device
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=%h/vehicle-linux-node
+# VEHICLE_CAN_TAP_IF: which interface is the vehicle bus (default can1), see deploy/README.md
+EnvironmentFile=-%h/.config/vehicle-can.env
 ExecStart=%h/vehicle-linux-node/.venv/bin/vehicle-linux-node-can platform %i
 ExecStop=/usr/sbin/ip link set %i down
 
